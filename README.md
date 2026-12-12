@@ -1,5 +1,10 @@
 # Kalkan
 
+[![CI](https://github.com/mhmtkcn/kalkan/actions/workflows/ci.yml/badge.svg)](https://github.com/mhmtkcn/kalkan/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Go 1.22+](https://img.shields.io/badge/go-1.22%2B-00ADD8.svg)](go.mod)
+![Status: experimental](https://img.shields.io/badge/status-experimental-orange.svg)
+
 **A cautious, interactive Unix server hardening toolkit.**
 
 Kalkan (Turkish for *shield*) is a dependency-free Go CLI intended for
@@ -116,3 +121,23 @@ Mutating commands are deliberately independent-console operations.
 
 See [security model](docs/SECURITY-MODEL.md), [standards](docs/STANDARDS.md),
 and [roadmap](docs/ROADMAP.md). No telemetry. No third-party Go modules.
+
+## Post-quantum readiness
+
+Kalkan itself does not open network connections or perform cryptography, so
+post-quantum readiness does not apply to its own operation. It does **not**
+yet audit or configure SSH key exchange: it does not check whether a server
+offers hybrid post-quantum key exchange (`mlkem768x25519-sha256` in
+OpenSSH 9.9+, `sntrup761x25519-sha512` in OpenSSH 9.0+). That check is on
+the roadmap.
+
+## Contributing and security
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md), never in a public issue.
+
+## License
+
+Copyright 2026 Mehmet Akcin and Kalkan contributors. Licensed under the
+[Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).
