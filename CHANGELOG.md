@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+- Safety: the nftables and PF policies now restrict only the address families
+  that have a trusted prefix. Previously an IPv4-only list also dropped all SSH
+  over IPv6, which could lock out administrators. The plan notes the open family.
+- Safety: SSH sessions are detected from the process ancestry (sshd,
+  sshd-session) as well as SSH_* variables, which sudo clears by default.
+  Changes are also refused inside tmux or screen, and when the ancestry
+  cannot be read.
+- Fix: after a reboot or firewall reload removes the runtime table, a leftover
+  receipt no longer blocks firewall-apply or firewall-remove; it is cleared.
+- Tests for all three, including a simulated reboot.
 - Repository structure: NOTICE, code of conduct, issue and pull request
   templates, CODEOWNERS, Dependabot, gofmt check in CI. Source reformatted
   with gofmt (no behaviour change).

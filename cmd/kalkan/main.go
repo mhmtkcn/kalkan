@@ -248,7 +248,15 @@ func firewallPreview(p profile, osID string) string {
 		for _, s := range p.TrustedCIDRs {
 			fmt.Fprintf(&b, "pass in quick proto tcp from %s to any port %d keep state\n", s, p.SSHPort)
 		}
-		fmt.Fprintf(&b, "block in quick proto tcp to any port %d\n", p.SSHPort)
+		// Block only the address families that have a trusted prefix, so an
+		// IPv4-only list never cuts off administrators who connect over IPv6.
+		has4, has6 := cidrFamilies(p.TrustedCIDRs)
+		if has4 {
+			fmt.Fprintf(&b, "block in quick inet proto tcp to any port %d\n", p.SSHPort)
+		}
+		if has6 {
+			fmt.Fprintf(&b, "block in quick inet6 proto tcp to any port %d\n", p.SSHPort)
+		}
 		return b.String()
 	}
 	// Isolated nftables table; does not modify existing chains. Existing firewalls may further deny traffic.
@@ -262,21 +270,53 @@ func firewallPreview(p profile, osID string) string {
 		}
 		fmt.Fprintf(&b, "  %s saddr %s tcp dport %d accept\n", family, s, p.SSHPort)
 	}
-	fmt.Fprintf(&b, "  tcp dport %d drop\n }\n}\n", p.SSHPort)
+	// Drop only for the address families that have a trusted prefix (see PF above).
+	has4, has6 := cidrFamilies(p.TrustedCIDRs)
+	if has4 {
+		fmt.Fprintf(&b, "  meta nfproto ipv4 tcp dport %d drop\n", p.SSHPort)
+	}
+	if has6 {
+		fmt.Fprintf(&b, "  meta nfproto ipv6 tcp dport %d drop\n", p.SSHPort)
+	}
+	b.WriteString(" }\n}\n")
 	return b.String()
+}
+
+// cidrFamilies reports which address families appear in a normalized CIDR list.
+func cidrFamilies(cidrs []string) (has4, has6 bool) {
+	for _, s := range cidrs {
+		x, e := netip.ParsePrefix(s)
+		if e != nil {
+			continue
+		}
+		if x.Addr().Is4() {
+			has4 = true
+		} else {
+			has6 = true
+		}
+	}
+	return has4, has6
 }
 func makePlan(p profile, osID string) (plan, error) {
 	p, e := normalize(p)
 	if e != nil {
 		return plan{}, e
 	}
-	return plan{p, osID, sshSettings(p), firewallPreview(p, osID), []string{
+	notes := []string{
 		"Read-only plan. Review application and administrator dependencies.",
 		"SSH apply stages and validates configuration; it does not reload the daemon.",
 		"Changing the SSH listener, removing broad existing firewall rules, and PF integration require separate administrator review.",
 		"PasswordAuthentication does not disable keyboard-interactive authentication. Preserve MFA and verify effective Match contexts.",
 		"Linux nftables application is explicit, runtime-only, and requires an out-of-band console. It does not persist across reboot unless separately integrated.",
-	}}, nil
+	}
+	if has4, has6 := cidrFamilies(p.TrustedCIDRs); has4 != has6 {
+		if has4 {
+			notes = append(notes, "Only IPv4 management prefixes were given, so SSH over IPv6 is left unrestricted by this policy. Add an IPv6 prefix to restrict it too.")
+		} else {
+			notes = append(notes, "Only IPv6 management prefixes were given, so SSH over IPv4 is left unrestricted by this policy. Add an IPv4 prefix to restrict it too.")
+		}
+	}
+	return plan{p, osID, sshSettings(p), firewallPreview(p, osID), notes}, nil
 }
 func replaceManaged(original []byte, settings string) ([]byte, error) {
 	s := string(original)
@@ -293,19 +333,110 @@ func replaceManaged(original []byte, settings string) ([]byte, error) {
 	return []byte(marker + settings + endMarker + s), nil
 }
 func safeConsole(confirmed bool) error {
+	return checkConsole(confirmed, os.Geteuid(), os.Getenv, processInfo(command), os.Getppid())
+}
+
+// checkConsole refuses mutating commands unless the operator attested to an
+// out-of-band console, runs as root, and is not inside an SSH session.
+// sudo clears SSH_* variables by default, so the process ancestry is checked
+// as well: any sshd parent means the command came in over SSH.
+func checkConsole(confirmed bool, euid int, getenv func(string) string, info procInfo, ppid int) error {
 	if !confirmed {
 		return errors.New("explicit --console-confirmed required; verify out-of-band console and tested administrator access first")
 	}
-	if os.Geteuid() != 0 {
+	if euid != 0 {
 		return errors.New("root privileges required")
 	}
 	for _, k := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
-		if os.Getenv(k) != "" {
+		if getenv(k) != "" {
 			return errors.New("changes refused inside an SSH session")
 		}
 	}
-	// An explicit attestation is required; environment checks alone cannot prove console access.
+	found, e := sessionAncestor(info, ppid)
+	if e != nil {
+		return fmt.Errorf("cannot verify that this is not an SSH session, refusing: %w", e)
+	}
+	switch found {
+	case "sshd":
+		return errors.New("changes refused inside an SSH session (sshd found among parent processes)")
+	case "multiplexer":
+		return errors.New("changes refused inside tmux or screen, which may be attached over SSH; run directly on the console")
+	}
+	// An explicit attestation is still required; no local check can prove console access.
 	return nil
+}
+
+// procInfo returns the parent PID and command name of a process.
+type procInfo func(pid int) (ppid int, name string, err error)
+
+// processInfo reads /proc on Linux and falls back to ps(1) elsewhere.
+func processInfo(run runner) procInfo {
+	if runtime.GOOS == "linux" {
+		return procStat
+	}
+	return func(pid int) (int, string, error) {
+		out, e := run("ps", "-o", "ppid=,comm=", "-p", strconv.Itoa(pid))
+		if e != nil {
+			return 0, "", e
+		}
+		f := strings.Fields(out)
+		if len(f) < 2 {
+			return 0, "", fmt.Errorf("unexpected ps output for pid %d", pid)
+		}
+		ppid, e := strconv.Atoi(f[0])
+		if e != nil {
+			return 0, "", e
+		}
+		return ppid, strings.Join(f[1:], " "), nil
+	}
+}
+
+func procStat(pid int) (int, string, error) {
+	b, e := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if e != nil {
+		return 0, "", e
+	}
+	return parseProcStat(string(b))
+}
+
+// parseProcStat parses "pid (comm) state ppid ..."; comm may contain spaces and parentheses.
+func parseProcStat(s string) (int, string, error) {
+	lp, rp := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
+	if lp < 0 || rp < lp {
+		return 0, "", errors.New("malformed /proc stat")
+	}
+	f := strings.Fields(s[rp+1:])
+	if len(f) < 2 {
+		return 0, "", errors.New("malformed /proc stat")
+	}
+	ppid, e := strconv.Atoi(f[1])
+	if e != nil {
+		return 0, "", e
+	}
+	return ppid, s[lp+1 : rp], nil
+}
+
+// sessionAncestor walks up from pid and returns "sshd" or "multiplexer" if
+// such a process is found, or "" once it reaches init.
+func sessionAncestor(info procInfo, pid int) (string, error) {
+	for i := 0; i < 128 && pid > 1; i++ {
+		ppid, name, e := info(pid)
+		if e != nil {
+			return "", e
+		}
+		base := filepath.Base(name)
+		switch {
+		case base == "sshd" || strings.HasPrefix(base, "sshd-") || strings.HasPrefix(base, "sshd:"):
+			return "sshd", nil
+		case strings.HasPrefix(base, "tmux") || strings.HasPrefix(strings.ToLower(base), "screen"):
+			return "multiplexer", nil
+		}
+		if ppid == pid {
+			break
+		}
+		pid = ppid
+	}
+	return "", nil
 }
 func statePath() string {
 	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
@@ -503,7 +634,22 @@ func restoreSSH(id string, run runner) error {
 	}
 	return nil
 }
-func firewallApply(p plan, run runner) error {
+
+// kalkanTablePresent reports whether the Kalkan nftables table is loaded.
+func kalkanTablePresent(run runner) (bool, error) {
+	tables, e := run("nft", "list", "tables")
+	if e != nil {
+		return false, e
+	}
+	for _, l := range strings.Split(tables, "\n") {
+		if strings.TrimSpace(l) == "table inet kalkan" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func firewallApply(p plan, run runner, d string) error {
 	if runtime.GOOS != "linux" || !supported(p.OS) {
 		return errors.New("automatic runtime firewall support is Linux-only; use reviewed PF preview on BSD")
 	}
@@ -518,21 +664,26 @@ func firewallApply(p plan, run runner) error {
 	if len(ports) != 1 || ports[0] != strconv.Itoa(p.Profile.SSHPort) {
 		return errors.New("SSH port differs from global effective config; review manually")
 	}
-	tables, e := run("nft", "list", "tables")
+	present, e := kalkanTablePresent(run)
 	if e != nil {
 		return e
 	}
-	for _, l := range strings.Split(tables, "\n") {
-		if strings.TrimSpace(l) == "table inet kalkan" {
-			return errors.New("Kalkan table already exists; inspect it before explicit removal or modification")
+	receipt := filepath.Join(d, "firewall.sha256")
+	if present {
+		if _, e = os.Lstat(receipt); os.IsNotExist(e) {
+			return errors.New("a Kalkan table is loaded but has no receipt; inspect it with 'nft list table inet kalkan' and remove it manually with 'nft delete table inet kalkan' if it is yours")
 		}
+		return errors.New("Kalkan table already exists; inspect it, then use firewall-remove before applying again")
 	}
-	d, e := ensureState()
-	if e != nil {
+	// The table is runtime-only, so a reboot or firewall reload removes it while
+	// the receipt stays behind. A receipt without a table is stale: clear it.
+	if _, e = os.Lstat(receipt); e == nil {
+		if e = os.Remove(receipt); e != nil {
+			return fmt.Errorf("cannot clear stale firewall receipt: %w", e)
+		}
+		fmt.Fprintln(os.Stderr, "kalkan: cleared a stale firewall receipt; the previous table is no longer loaded (reboot or firewall reload)")
+	} else if !os.IsNotExist(e) {
 		return e
-	}
-	if _, e = os.Lstat(filepath.Join(d, "firewall.sha256")); !os.IsNotExist(e) {
-		return errors.New("existing firewall receipt; inspect before applying")
 	}
 	// Use a private immutable-by-other-users staging file and nft's atomic batch validation.
 	f, e := os.CreateTemp(d, "firewall-*.nft")
@@ -559,10 +710,48 @@ func firewallApply(p plan, run runner) error {
 		return fmt.Errorf("firewall applied; ownership receipt unavailable: %w", e)
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(listing)))
-	if e = writeNew(filepath.Join(d, "firewall.sha256"), []byte(hash)); e != nil {
+	if e = writeNew(receipt, []byte(hash)); e != nil {
 		return fmt.Errorf("firewall applied; ownership receipt not written: %w", e)
 	}
 	return nil
+}
+
+// firewallRemove deletes the Kalkan table only if it matches the receipt.
+// If the table is already gone, it clears the leftover receipt.
+func firewallRemove(run runner, d string) (string, error) {
+	receipt := filepath.Join(d, "firewall.sha256")
+	expected, re := os.ReadFile(receipt)
+	present, e := kalkanTablePresent(run)
+	if e != nil {
+		return "", e
+	}
+	switch {
+	case re != nil && !os.IsNotExist(re):
+		return "", re
+	case re != nil && present:
+		return "", errors.New("no Kalkan firewall ownership receipt; refusing removal. Inspect with 'nft list table inet kalkan'")
+	case re != nil:
+		return "Nothing to remove: no Kalkan table is loaded.", nil
+	case !present:
+		if e = os.Remove(receipt); e != nil {
+			return "", e
+		}
+		return "The Kalkan table was no longer loaded (reboot or firewall reload); cleared the stale receipt.", nil
+	}
+	listing, e := run("nft", "list", "table", "inet", "kalkan")
+	if e != nil {
+		return "", e
+	}
+	if string(expected) != fmt.Sprintf("%x", sha256.Sum256([]byte(listing))) {
+		return "", errors.New("firewall differs from Kalkan receipt; refusing removal")
+	}
+	if _, e = run("nft", "delete", "table", "inet", "kalkan"); e != nil {
+		return "", e
+	}
+	if e = os.Remove(receipt); e != nil {
+		return "", e
+	}
+	return "Kalkan firewall table removed.", nil
 }
 func emit(v any) error {
 	enc := json.NewEncoder(os.Stdout)
@@ -663,22 +852,12 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		receipt := filepath.Join(d, "firewall.sha256")
-		expected, e := os.ReadFile(receipt)
-		if e != nil {
-			return errors.New("no Kalkan firewall ownership receipt; refusing removal")
-		}
-		listing, e := command("nft", "list", "table", "inet", "kalkan")
+		msg, e := firewallRemove(command, d)
 		if e != nil {
 			return e
 		}
-		if string(expected) != fmt.Sprintf("%x", sha256.Sum256([]byte(listing))) {
-			return errors.New("firewall differs from Kalkan receipt; refusing removal")
-		}
-		if _, e = command("nft", "delete", "table", "inet", "kalkan"); e != nil {
-			return e
-		}
-		return os.Remove(receipt)
+		fmt.Println(msg)
+		return nil
 	case "plan", "harden", "apply", "firewall-apply":
 	default:
 		return errors.New("unknown command")
@@ -726,7 +905,11 @@ func run(args []string) error {
 		return errors.New("--approve required after reviewing plan")
 	}
 	if sub == "firewall-apply" {
-		return firewallApply(pl, command)
+		d, e := ensureState()
+		if e != nil {
+			return e
+		}
+		return firewallApply(pl, command, d)
 	}
 	checkpoint, e := stageSSH(pl, command)
 	if e != nil {

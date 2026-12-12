@@ -66,7 +66,11 @@ serial console) and verify a separate privileged administrator account and
 recovery path. Never run apply on a production server before testing the
 exact OS, SSH configuration, MAC policy and firewall environment on a clone.
 The console flag is an attestation, not proof that a console exists.
-The tool rejects a detected SSH environment.
+Kalkan refuses to make changes when it detects an SSH session: from SSH
+environment variables, or from an `sshd` process among its parents, which
+still works under `sudo`. It also refuses inside tmux or screen, because
+those may be attached over SSH. If it cannot read its process ancestry,
+it refuses.
 
 After reviewing a plan, an administrator can stage the SSH configuration
 from the independent console:
@@ -90,10 +94,14 @@ Linux nftables: after reviewing the preview, explicitly apply a separate
 management-port restriction. It leaves other services alone and preserves
 existing tables. The existing listener must match the selected port. Existing
 firewalls may deny even permitted sources, and established connections remain
-permitted. IPv4 and IPv6 are handled independently. The table is runtime-only;
-reboot, firewall reload, or other tools may remove it. Verify with an independent
-console. Do not use on container hosts, routers, or unmanaged firewall stacks
-without manual review. Removal requires a matching ownership receipt.
+permitted. Only the address families you list are restricted: with only IPv4
+prefixes, SSH over IPv6 is left open and the plan says so, so you are never cut
+off on a family you did not configure. The table is runtime-only; reboot,
+firewall reload, or other tools may remove it. When that happens, the next
+`firewall-apply` or `firewall-remove` clears the leftover receipt. Verify with
+an independent console. Do not use on container hosts, routers, or unmanaged
+firewall stacks without manual review. Removal requires a matching ownership
+receipt.
 
 ```sh
 sudo ./kalkan firewall-apply --config /path/to/reviewed-profile.json --console-confirmed --approve
