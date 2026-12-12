@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+- New: `trusted_interfaces` lets SSH in only through a VPN interface such as
+  `tailscale0` or `wg0`, for administrators without a fixed IP. Works on
+  nftables and PF, restricts both address families, checks the interface
+  exists before applying, and the plan reminds you to keep a second way in
+  and to turn off Tailscale key expiry.
+- New audit checks (read-only): recent successful SSH logins by user,
+  address and method; failed-attempt counts with context; and every
+  authorized_keys file, following AuthorizedKeysFile, with recent changes
+  flagged.
 - Safety: the nftables and PF policies now restrict only the address families
   that have a trusted prefix. Previously an IPv4-only list also dropped all SSH
   over IPv6, which could lock out administrators. The plan notes the open family.
