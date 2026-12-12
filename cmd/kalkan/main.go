@@ -51,6 +51,8 @@ type profile struct {
 	TrustedCIDRs     []string `json:"trusted_cidrs,omitempty"`
 	// TrustedInterfaces lets SSH in only through named interfaces such as a
 	// Tailscale or WireGuard tunnel, for administrators without a fixed IP.
+	// Matching the interface is safer than trusting Tailscale's addresses,
+	// which come from the RFC 6598 shared space also used by carrier-grade NAT.
 	TrustedInterfaces []string `json:"trusted_interfaces,omitempty"`
 	SSHPort           int      `json:"ssh_port"`
 }
@@ -290,8 +292,10 @@ func sshSettings(p profile) string {
 		s += "PermitRootLogin no\n"
 	}
 	if p.DisablePasswords {
+		// Disables RFC 4252 password authentication only. RFC 4256
+		// keyboard-interactive stays on, because MFA often runs over it.
 		s += "PasswordAuthentication no\n"
-	} // Do not disable keyboard-interactive: it may be MFA.
+	}
 	return s
 }
 func firewallPreview(p profile, osID string) string {
@@ -344,7 +348,8 @@ func firewallPreview(p profile, osID string) string {
 	return b.String()
 }
 
-// cidrFamilies reports which address families appear in a normalized CIDR list.
+// cidrFamilies reports which address families appear in a normalized CIDR list
+// (CIDR notation per RFC 4632; IPv6 per RFC 4291).
 func cidrFamilies(cidrs []string) (has4, has6 bool) {
 	for _, s := range cidrs {
 		x, e := netip.ParsePrefix(s)

@@ -51,6 +51,9 @@ var authLogs = []string{"/var/log/auth.log", "/var/log/secure", "/var/log/authlo
 
 const recentWindow = 7 * 24 * time.Hour
 
+// Log lines follow BSD syslog (RFC 3164) or ISO 8601 timestamps (RFC 3339,
+// as used by RFC 5424 syslog and the systemd journal). Method names such as
+// publickey and password come from RFC 4252, keyboard-interactive from RFC 4256.
 var (
 	reAccepted = regexp.MustCompile(`Accepted (\S+) for (\S+) from (\S+) port`)
 	reFailed   = regexp.MustCompile(`(?:Failed \S+ for (?:invalid user )?\S+|Invalid user \S* ?) from (\S+)`)

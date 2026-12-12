@@ -177,6 +177,8 @@ func TestParseProcStat(t *testing.T) {
 	}
 }
 
+// Test addresses come from the RFC 5737 and RFC 3849 documentation ranges.
+
 // fakeNFT simulates nft and sshd for firewall tests.
 type fakeNFT struct{ loaded bool }
 
