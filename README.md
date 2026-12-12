@@ -162,15 +162,43 @@ Mutating commands are deliberately independent-console operations.
 See [security model](docs/SECURITY-MODEL.md), [standards and RFCs](docs/STANDARDS.md),
 and [roadmap](docs/ROADMAP.md). No telemetry. No third-party Go modules.
 
-## Post-quantum readiness
+## Post-quantum readiness (opt-in)
 
-Kalkan itself does not open network connections or perform cryptography, so
-post-quantum readiness does not apply to its own operation. It does **not**
-yet audit or configure SSH key exchange: it does not check whether a server
-offers hybrid post-quantum key exchange: `mlkem768x25519-sha256`
-([RFC 10042](https://www.rfc-editor.org/rfc/rfc10042), OpenSSH 9.9+) or
-`sntrup761x25519-sha512` ([RFC 9941](https://www.rfc-editor.org/rfc/rfc9941),
-OpenSSH 9.0+). That check is on the roadmap.
+Kalkan audits global on-disk SSH key exchange and distinguishes hybrid-only,
+mixed, missing, and unknown configurations. Select post-quantum readiness
+as the first question in the interactive wizard, or use:
+
+```sh
+sudo ./kalkan plan --profile balanced --quantum-ready
+sudo ./kalkan harden --profile strict --quantum-ready
+sudo ./kalkan apply --config examples/profile-quantum.json --console-confirmed --approve
+```
+
+Review the exact plan before applying. The JSON setting is
+`"quantum_ready": true`; retain it in subsequent profiles to keep the policy.
+It requires hybrid key exchange (not just a preference) and preserves only
+recognized hybrid algorithms already enabled in the server's effective
+configuration. It never installs crypto libraries, overrides a disabled
+algorithm, or silently falls back. If none are enabled, update vendor
+packages and review local cryptographic policy before retrying. Older
+clients may be unable to connect.
+
+Supported methods are the ML-KEM hybrids in [RFC 10042](https://www.rfc-editor.org/rfc/rfc10042)
+and the sntrup761 hybrid and its OpenSSH alias in [RFC 9941](https://www.rfc-editor.org/rfc/rfc9941).
+The plan pins the currently enabled hybrid list: review after vendor updates.
+Kalkan uses its existing backup, validation, console and manual reload
+workflow. Test all management and automation clients on a clone first;
+verify actual negotiation with `ssh -v` after reload. Service startup
+arguments, vendor crypto policy and the running daemon can differ from
+on-disk inspection. Roll back from an independent console if necessary.
+
+Hybrid key exchange helps protect session confidentiality against future
+quantum attacks; it does not make host or user signatures quantum-resistant.
+For full server migration, inventory TLS endpoints, certificates, VPNs,
+application libraries, backup encryption, code signing and key management.
+See [RFC 9958](https://www.rfc-editor.org/rfc/rfc9958) and
+[NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final).
+This is an experimental SSH transport control, not a server-wide certification.
 
 ## Contributing and security
 

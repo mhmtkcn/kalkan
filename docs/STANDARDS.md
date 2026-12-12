@@ -16,10 +16,12 @@ SSH protocol (what the audit and sshd settings refer to)
 - [RFC 8731](https://www.rfc-editor.org/rfc/rfc8731): `curve25519-sha256` key exchange.
 - [RFC 9142](https://www.rfc-editor.org/rfc/rfc9142): key exchange method updates and recommendations for SSH.
 
-Post-quantum SSH key exchange (planned audit check)
+Post-quantum SSH key exchange (audit and opt-in hybrid-only policy)
 
 - [RFC 10042](https://www.rfc-editor.org/rfc/rfc10042): hybrid ML-KEM key exchange for SSH, including `mlkem768x25519-sha256`.
-- [RFC 9941](https://www.rfc-editor.org/rfc/rfc9941): `sntrup761x25519-sha512` hybrid key exchange.
+- [RFC 9941](https://www.rfc-editor.org/rfc/rfc9941): `sntrup761x25519-sha512` hybrid key exchange and its OpenSSH alias.
+- [RFC 9958](https://www.rfc-editor.org/rfc/rfc9958): post-quantum cryptography for engineers.
+- [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final): ML-KEM.
 
 Addressing (management prefixes and firewall policy)
 

@@ -1,0 +1,9 @@
+{
+  "name": "balanced",
+  "max_auth_tries": 4,
+  "login_grace_seconds": 60,
+  "disable_root": false,
+  "disable_passwords": false,
+  "ssh_port": 22,
+  "quantum_ready": true
+}

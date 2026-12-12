@@ -55,6 +55,7 @@ type profile struct {
 	// which come from the RFC 6598 shared space also used by carrier-grade NAT.
 	TrustedInterfaces []string `json:"trusted_interfaces,omitempty"`
 	SSHPort           int      `json:"ssh_port"`
+	QuantumReady      bool     `json:"quantum_ready,omitempty"`
 }
 type plan struct {
 	Profile         profile  `json:"profile"`
@@ -191,6 +192,7 @@ func auditWith(env sysEnv, osID string) report {
 	add("system.users", "medium", "review", "Account access requires administrator review.", "Review privileged accounts, sudo/doas policy, unused accounts, service users and SSH keys.")
 	add("system.logging", "medium", "review", "Log retention and forwarding not automatically evaluated.", "Enable protected authentication logs and appropriate alerting.")
 	add("system.services", "medium", "review", "Listening services are not automatically stopped.", "Inventory expected listeners, containers, and public services.")
+	r.Findings = append(r.Findings, quantumFinding(sshT))
 	r.Findings = append(r.Findings, accessFindings(env, sshT)...)
 	return r
 }
@@ -588,6 +590,15 @@ func stageSSH(p plan, run runner) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	if p.Profile.QuantumReady {
+		line, err := quantumSettings(run)
+		if err != nil {
+			return "", err
+		}
+		if !strings.HasSuffix(p.SSHSettings, line) {
+			return "", errors.New("hybrid key exchange policy changed; generate a fresh plan")
+		}
+	}
 	candidate, e := replaceManaged(old, p.SSHSettings)
 	if e != nil {
 		return "", e
@@ -859,6 +870,12 @@ func choose(r *bufio.Reader, q string) (bool, error) {
 func prompt(p profile) (profile, error) {
 	r := bufio.NewReader(os.Stdin)
 	var e error
+	if !p.QuantumReady {
+		p.QuantumReady, e = choose(r, "Require hybrid post-quantum SSH key exchange (older clients may lose access)?")
+		if e != nil {
+			return p, e
+		}
+	}
 	p.DisableRoot, e = choose(r, "Disable root SSH login (only after testing named admin access)?")
 	if e != nil {
 		return p, e
@@ -910,6 +927,7 @@ func run(args []string) error {
 	console := f.Bool("console-confirmed", false, "attest tested out-of-band console and independent administrator access")
 	approve := f.Bool("approve", false, "explicit approval of reviewed changes")
 	backup := f.String("backup", "", "SSH backup basename")
+	quantum := f.Bool("quantum-ready", false, "require hybrid post-quantum SSH key exchange (plan, harden, apply)")
 	if e := f.Parse(args[1:]); e != nil {
 		return e
 	}
@@ -975,6 +993,9 @@ func run(args []string) error {
 			return errors.New("extra JSON data")
 		}
 	}
+	if *quantum {
+		p.QuantumReady = true
+	}
 	if sub == "harden" {
 		p, e = prompt(p)
 		if e != nil {
@@ -984,6 +1005,14 @@ func run(args []string) error {
 	pl, e := makePlan(p, osID)
 	if e != nil {
 		return e
+	}
+	if pl.Profile.QuantumReady && sub != "firewall-apply" {
+		pl, e = quantumPlan(pl, command)
+		if e != nil {
+			return e
+		}
+	} else if pl.Profile.QuantumReady {
+		pl.Notes = append(pl.Notes, "Firewall-only operation; post-quantum SSH settings are not applied.")
 	}
 	if e = emit(pl); e != nil {
 		return e

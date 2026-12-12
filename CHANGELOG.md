@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- New: opt-in hybrid-only SSH key exchange through the wizard, JSON profile or
+  `--quantum-ready`; audit distinguishes hybrid-only, mixed, absent and unknown.
+  Existing crypto policy, configuration backups and manual reload remain in force.
 - Docs: IETF RFC references for SSH (RFC 4251-4253, 4256, 8709, 8731, 9142),
   post-quantum SSH key exchange (RFC 10042, RFC 9941), addressing and log
   formats, in docs/STANDARDS.md, the README and code comments.

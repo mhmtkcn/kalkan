@@ -14,7 +14,8 @@ Ansible integration.
 - Secure log settings and privileged account review.
 - Rate limiting for new SSH connections without a separate daemon; detect fail2ban and CrowdSec.
 - Optional login alerts through Hekim's notification channels.
-- Audit SSH key exchange for hybrid post-quantum algorithms: ML-KEM (RFC 10042) and sntrup761 (RFC 9941).
+- Validate the opt-in hybrid-only SSH policy across vendor builds and live client negotiation.
+- Extend post-quantum migration inventory to TLS, VPNs, PKI, signing and application dependencies.
 
 ## Toward 1.0
 - Versioned policy profiles and reproducible release artifacts.
