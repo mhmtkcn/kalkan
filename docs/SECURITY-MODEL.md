@@ -16,6 +16,10 @@ argument vectors and timeouts rather than shell command interpolation.
 - Do not run concurrently with other configuration managers. Atomic replacement
   does not preserve arbitrary extended attributes, group ownership, ACLs or
   custom MAC labels. They must be checked manually before deployment.
+- Mutating commands refuse SSH sessions detected by environment or by an sshd
+  ancestor process, refuse inside terminal multiplexers, and fail closed when
+  the ancestry cannot be read. None of this proves console access.
+- Firewall policies restrict only the address families with a trusted prefix.
 - Linux nftables changes are an isolated table, not a replacement of the ruleset.
   Other base chains and firewall reloads affect actual security behavior.
 - Ownership receipts protect against deleting an unrelated or changed table.
