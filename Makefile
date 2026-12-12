@@ -1,0 +1,6 @@
+.PHONY: build test
+build:
+	CGO_ENABLED=0 go build -trimpath -o kalkan ./cmd/kalkan
+test:
+	go vet ./...
+	go test ./...

@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: |
+          for target in linux freebsd openbsd; do
+            for arch in amd64 arm64; do
+              CGO_ENABLED=0 GOOS="$target" GOARCH="$arch" go build -o "/tmp/kalkan-$target-$arch" ./cmd/kalkan
+            done
+          done

@@ -1,0 +1,9 @@
+{
+  "name": "custom",
+  "max_auth_tries": 4,
+  "login_grace_seconds": 60,
+  "disable_root": false,
+  "disable_passwords": false,
+  "trusted_cidrs": ["192.0.2.0/24", "2001:db8::/64"],
+  "ssh_port": 22
+}

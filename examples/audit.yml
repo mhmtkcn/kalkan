@@ -1,0 +1,16 @@
+---
+- name: Inspect servers with an installed Kalkan binary
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Run read-only audit
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/kalkan
+          - audit
+      changed_when: false
+      register: kalkan_audit
+    - name: Show structured audit results
+      ansible.builtin.debug:
+        var: kalkan_audit.stdout

@@ -1,0 +1,118 @@
+# Kalkan
+
+**A cautious, interactive Unix server hardening toolkit.**
+
+Kalkan (Turkish for *shield*) is a dependency-free Go CLI intended for
+administrators of Ubuntu, Debian, RHEL, Rocky Linux, AlmaLinux, FreeBSD
+and OpenBSD. Apache-2.0 licensed. Version 0.1.0-dev is an experimental
+source release, not a production-certified hardening product.
+
+## Build
+
+Use the Go programming language toolchain, version 1.22 or later.
+
+```sh
+go test ./...
+go build -trimpath -o kalkan ./cmd/kalkan
+./kalkan version
+```
+
+## Start read-only
+
+```sh
+./kalkan audit
+./kalkan harden --profile balanced
+./kalkan plan --profile strict
+./kalkan plan --config examples/profile.json
+```
+
+The interactive wizard asks before changing authentication assumptions and
+produces a JSON plan. It doesn't change the host. The custom JSON example uses
+documentation-only addresses: replace them with actual management prefixes.
+Do not confuse the port in the plan with a changed SSH listener.
+
+| Capability | Linux | FreeBSD / OpenBSD |
+|---|---|---|
+| Read-only effective SSH inspection | Yes | Yes |
+| Profile and interactive plan | Yes | Yes |
+| SSH configuration staging with backup | Implemented | Implemented |
+| Host firewall inspection | nftables | PF |
+| Scoped firewall preview | nftables | PF |
+| Apply/remove own firewall policy | Linux nftables, runtime only | Manual integration |
+| Ansible | Audit example | Audit example |
+
+Implementation support is not validation on each OS. Cross-compiling is not
+a substitute for VM tests. The tool does not detect all distribution-specific
+firewall backends, socket-activated SSH listeners, container networking or
+external security-group rules.
+
+## Profiles
+
+- **Balanced:** conservative SSH login limits, empty passwords disabled.
+- **Strict:** tighter limits, proposes disabling root login and password
+  authentication. It deliberately leaves keyboard-interactive authentication
+  unchanged to avoid unintentionally breaking MFA. Verify administrator access first.
+- **Custom:** explicit JSON settings and optional management CIDRs.
+
+## Apply safely
+
+Only use an independent console (local physical console or verified cloud
+serial console) and verify a separate privileged administrator account and
+recovery path. Never run apply on a production server before testing the
+exact OS, SSH configuration, MAC policy and firewall environment on a clone.
+The console flag is an attestation, not proof that a console exists.
+The tool rejects a detected SSH environment.
+
+After reviewing a plan, an administrator can stage the SSH configuration
+from the independent console:
+
+```sh
+sudo ./kalkan apply --config /path/to/reviewed-profile.json --console-confirmed --approve
+```
+
+Kalkan inserts a delimited global configuration block, preserves original
+content, backs it up and checks the candidate with sshd. It intentionally
+does not reload/restart SSH. Review effective settings for every relevant
+Match context and reload using the OS-specific service procedure only after
+verifying access. Check ownership, security labels and service state.
+Use the printed backup basename to roll back, then review/reload manually.
+
+```sh
+sudo ./kalkan rollback --backup sshd-EXAMPLE.conf --console-confirmed --approve
+```
+
+Linux nftables: after reviewing the preview, explicitly apply a separate
+management-port restriction. It leaves other services alone and preserves
+existing tables. The existing listener must match the selected port. Existing
+firewalls may deny even permitted sources, and established connections remain
+permitted. IPv4 and IPv6 are handled independently. The table is runtime-only;
+reboot, firewall reload, or other tools may remove it. Verify with an independent
+console. Do not use on container hosts, routers, or unmanaged firewall stacks
+without manual review. Removal requires a matching ownership receipt.
+
+```sh
+sudo ./kalkan firewall-apply --config /path/to/reviewed-profile.json --console-confirmed --approve
+sudo ./kalkan firewall-remove --console-confirmed --approve
+```
+
+BSD PF output is a fragment, not a complete firewall configuration.
+Administrator integration and validation are mandatory.
+
+## What Kalkan does not do yet
+
+- Change the SSH listener port, host firewall persistence or cloud firewall.
+- Automatically apply PF, IPFW, UFW or firewalld policy.
+- Reload SSH or prove remote login works; no timed recovery watchdog yet.
+- Install patches, remove accounts, manipulate SELinux policies or stop services.
+- Port knocking: a private management network and strong authentication are
+  preferable to relying on concealment.
+- Certify compliance or calculate a misleading security percentage.
+
+## Automation
+
+The included Ansible playbook runs the audit without changing host state.
+Plans can also be produced non-interactively using JSON configuration.
+Mutating commands are deliberately independent-console operations.
+
+See [security model](docs/SECURITY-MODEL.md), [standards](docs/STANDARDS.md),
+and [roadmap](docs/ROADMAP.md). No telemetry. No third-party Go modules.
