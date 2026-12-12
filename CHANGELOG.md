@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Docs: IETF RFC references for SSH (RFC 4251-4253, 4256, 8709, 8731, 9142),
+  post-quantum SSH key exchange (RFC 10042, RFC 9941), addressing and log
+  formats, in docs/STANDARDS.md, the README and code comments.
 - New: `trusted_interfaces` lets SSH in only through a VPN interface such as
   `tailscale0` or `wg0`, for administrators without a fixed IP. Works on
   nftables and PF, restricts both address families, checks the interface

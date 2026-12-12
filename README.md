@@ -159,7 +159,7 @@ The included Ansible playbook runs the audit without changing host state.
 Plans can also be produced non-interactively using JSON configuration.
 Mutating commands are deliberately independent-console operations.
 
-See [security model](docs/SECURITY-MODEL.md), [standards](docs/STANDARDS.md),
+See [security model](docs/SECURITY-MODEL.md), [standards and RFCs](docs/STANDARDS.md),
 and [roadmap](docs/ROADMAP.md). No telemetry. No third-party Go modules.
 
 ## Post-quantum readiness
@@ -167,9 +167,10 @@ and [roadmap](docs/ROADMAP.md). No telemetry. No third-party Go modules.
 Kalkan itself does not open network connections or perform cryptography, so
 post-quantum readiness does not apply to its own operation. It does **not**
 yet audit or configure SSH key exchange: it does not check whether a server
-offers hybrid post-quantum key exchange (`mlkem768x25519-sha256` in
-OpenSSH 9.9+, `sntrup761x25519-sha512` in OpenSSH 9.0+). That check is on
-the roadmap.
+offers hybrid post-quantum key exchange: `mlkem768x25519-sha256`
+([RFC 10042](https://www.rfc-editor.org/rfc/rfc10042), OpenSSH 9.9+) or
+`sntrup761x25519-sha512` ([RFC 9941](https://www.rfc-editor.org/rfc/rfc9941),
+OpenSSH 9.0+). That check is on the roadmap.
 
 ## Contributing and security
 
