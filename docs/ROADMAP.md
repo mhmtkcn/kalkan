@@ -12,6 +12,8 @@ Ansible integration.
 - Native firewall persistence and tested backend adapters (UFW, firewalld, PF).
 - Package/security update assessment and service inventory.
 - Secure log settings and privileged account review.
+- Rate limiting for new SSH connections without a separate daemon; detect fail2ban and CrowdSec.
+- Optional login alerts through Hekim's notification channels.
 - Audit SSH key exchange for hybrid post-quantum algorithms (ML-KEM, sntrup761).
 
 ## Toward 1.0

@@ -1,0 +1,9 @@
+{
+  "name": "custom",
+  "max_auth_tries": 3,
+  "login_grace_seconds": 30,
+  "disable_root": true,
+  "disable_passwords": true,
+  "trusted_interfaces": ["tailscale0"],
+  "ssh_port": 22
+}

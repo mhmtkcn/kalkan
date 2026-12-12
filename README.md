@@ -57,7 +57,39 @@ external security-group rules.
 - **Strict:** tighter limits, proposes disabling root login and password
   authentication. It deliberately leaves keyboard-interactive authentication
   unchanged to avoid unintentionally breaking MFA. Verify administrator access first.
-- **Custom:** explicit JSON settings and optional management CIDRs.
+- **Custom:** explicit JSON settings, optional management CIDRs and optional
+  trusted VPN interfaces.
+
+## No fixed IP? Trust your VPN instead
+
+If you don't have a static address, list your Tailscale or WireGuard
+interface instead of (or as well as) management CIDRs. SSH is then allowed
+only through that tunnel, over both IPv4 and IPv6:
+
+```json
+{ "name": "custom", "max_auth_tries": 3, "login_grace_seconds": 30,
+  "disable_root": true, "disable_passwords": true,
+  "trusted_interfaces": ["tailscale0"], "ssh_port": 22 }
+```
+
+See [examples/profile-tailscale.json](examples/profile-tailscale.json).
+`firewall-apply` refuses if the interface doesn't exist. Before applying,
+log in over the tunnel once, keep a second way in that doesn't depend on it
+(the provider's web console, or a trusted network from a fixed address), and
+for Tailscale turn off key expiry for the server, or SSH disappears when the
+key expires.
+
+## Is someone already in?
+
+`kalkan audit` checks this before anything else matters. It lists recent
+successful SSH logins by user, address and method (from `auth.log`,
+`secure`, `authlog` or the systemd journal), counts failed attempts so you
+can see they are ordinary background scanning, and lists every
+`authorized_keys` file it can find, following `AuthorizedKeysFile`, with
+files changed in the last seven days flagged. If you don't recognize an
+address or a key, treat the server as compromised and rebuild it; hardening
+won't remove someone who is already inside. Run the audit as root so it can
+read the logs.
 
 ## Apply safely
 

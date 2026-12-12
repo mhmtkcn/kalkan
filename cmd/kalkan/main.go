@@ -49,7 +49,10 @@ type profile struct {
 	DisableRoot      bool     `json:"disable_root"`
 	DisablePasswords bool     `json:"disable_passwords"`
 	TrustedCIDRs     []string `json:"trusted_cidrs,omitempty"`
-	SSHPort          int      `json:"ssh_port"`
+	// TrustedInterfaces lets SSH in only through named interfaces such as a
+	// Tailscale or WireGuard tunnel, for administrators without a fixed IP.
+	TrustedInterfaces []string `json:"trusted_interfaces,omitempty"`
+	SSHPort           int      `json:"ssh_port"`
 }
 type plan struct {
 	Profile         profile  `json:"profile"`
@@ -125,11 +128,20 @@ func first(m map[string][]string, k string) string {
 	return ""
 }
 func audit(run runner, osID string) report {
+	return auditWith(hostEnv(run), osID)
+}
+
+func auditWith(env sysEnv, osID string) report {
+	run := env.run
 	r := report{Version: version, OS: osID, Findings: []finding{}}
 	add := func(id, sev, status, detail, recommendation string) {
 		r.Findings = append(r.Findings, finding{id, sev, status, detail, recommendation})
 	}
 	out, e := run("sshd", "-T")
+	sshT := ""
+	if e == nil {
+		sshT = out
+	}
 	if e != nil {
 		add("ssh.config", "high", "unknown", "Cannot inspect effective SSH settings; run with appropriate local privileges.", "Validate with sshd -t and inspect Match blocks.")
 	} else {
@@ -177,6 +189,7 @@ func audit(run runner, osID string) report {
 	add("system.users", "medium", "review", "Account access requires administrator review.", "Review privileged accounts, sudo/doas policy, unused accounts, service users and SSH keys.")
 	add("system.logging", "medium", "review", "Log retention and forwarding not automatically evaluated.", "Enable protected authentication logs and appropriate alerting.")
 	add("system.services", "medium", "review", "Listening services are not automatically stopped.", "Inventory expected listeners, containers, and public services.")
+	r.Findings = append(r.Findings, accessFindings(env, sshT)...)
 	return r
 }
 func defaults(name string) (profile, error) {
@@ -226,7 +239,50 @@ func normalize(p profile) (profile, error) {
 	}
 	sort.Strings(valid)
 	p.TrustedCIDRs = valid
+	seenIf := map[string]bool{}
+	ifaces := []string{}
+	for _, n := range p.TrustedInterfaces {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		if !validIfaceName(n) {
+			return p, fmt.Errorf("invalid interface name %q", n)
+		}
+		if n == "lo" || n == "lo0" {
+			return p, errors.New("the loopback interface is always allowed; list a VPN interface such as tailscale0 or wg0")
+		}
+		if !seenIf[n] {
+			seenIf[n] = true
+			ifaces = append(ifaces, n)
+		}
+	}
+	sort.Strings(ifaces)
+	p.TrustedInterfaces = ifaces
 	return p, nil
+}
+
+// validIfaceName accepts Linux/BSD interface names: 1-15 of [A-Za-z0-9._-],
+// which also keeps them safe to quote in nft and PF rules.
+func validIfaceName(n string) bool {
+	if len(n) == 0 || len(n) > 15 || n == "." || n == ".." {
+		return false
+	}
+	for _, c := range n {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// restrictedFamilies decides which address families the drop rules cover.
+// A trusted interface is family-agnostic, so it restricts both.
+func restrictedFamilies(p profile) (has4, has6 bool) {
+	if len(p.TrustedInterfaces) > 0 {
+		return true, true
+	}
+	return cidrFamilies(p.TrustedCIDRs)
 }
 func sshSettings(p profile) string {
 	s := fmt.Sprintf("PermitEmptyPasswords no\nMaxAuthTries %d\nLoginGraceTime %d\n", p.MaxAuthTries, p.LoginGraceTime)
@@ -239,18 +295,21 @@ func sshSettings(p profile) string {
 	return s
 }
 func firewallPreview(p profile, osID string) string {
-	if len(p.TrustedCIDRs) == 0 {
+	if len(p.TrustedCIDRs) == 0 && len(p.TrustedInterfaces) == 0 {
 		return ""
 	}
 	if osID == "freebsd" || osID == "openbsd" {
 		var b strings.Builder
 		b.WriteString("# PF policy fragment; administrator must review anchor placement and existing rules.\n")
+		for _, n := range p.TrustedInterfaces {
+			fmt.Fprintf(&b, "pass in quick on %s proto tcp to any port %d keep state\n", n, p.SSHPort)
+		}
 		for _, s := range p.TrustedCIDRs {
 			fmt.Fprintf(&b, "pass in quick proto tcp from %s to any port %d keep state\n", s, p.SSHPort)
 		}
 		// Block only the address families that have a trusted prefix, so an
 		// IPv4-only list never cuts off administrators who connect over IPv6.
-		has4, has6 := cidrFamilies(p.TrustedCIDRs)
+		has4, has6 := restrictedFamilies(p)
 		if has4 {
 			fmt.Fprintf(&b, "block in quick inet proto tcp to any port %d\n", p.SSHPort)
 		}
@@ -262,6 +321,9 @@ func firewallPreview(p profile, osID string) string {
 	// Isolated nftables table; does not modify existing chains. Existing firewalls may further deny traffic.
 	var b strings.Builder
 	b.WriteString("table inet kalkan {\n chain management {\n  type filter hook input priority -150; policy accept;\n  ct state established,related accept\n  iifname \"lo\" accept\n")
+	for _, n := range p.TrustedInterfaces {
+		fmt.Fprintf(&b, "  iifname \"%s\" tcp dport %d accept\n", n, p.SSHPort)
+	}
 	for _, s := range p.TrustedCIDRs {
 		x, _ := netip.ParsePrefix(s)
 		family := "ip"
@@ -271,7 +333,7 @@ func firewallPreview(p profile, osID string) string {
 		fmt.Fprintf(&b, "  %s saddr %s tcp dport %d accept\n", family, s, p.SSHPort)
 	}
 	// Drop only for the address families that have a trusted prefix (see PF above).
-	has4, has6 := cidrFamilies(p.TrustedCIDRs)
+	has4, has6 := restrictedFamilies(p)
 	if has4 {
 		fmt.Fprintf(&b, "  meta nfproto ipv4 tcp dport %d drop\n", p.SSHPort)
 	}
@@ -309,7 +371,15 @@ func makePlan(p profile, osID string) (plan, error) {
 		"PasswordAuthentication does not disable keyboard-interactive authentication. Preserve MFA and verify effective Match contexts.",
 		"Linux nftables application is explicit, runtime-only, and requires an out-of-band console. It does not persist across reboot unless separately integrated.",
 	}
-	if has4, has6 := cidrFamilies(p.TrustedCIDRs); has4 != has6 {
+	if len(p.TrustedInterfaces) > 0 {
+		via := strings.Join(p.TrustedInterfaces, ", ")
+		if len(p.TrustedCIDRs) > 0 {
+			via += " and the listed networks"
+		}
+		notes = append(notes,
+			"SSH will be reachable only through "+via+". Before applying, confirm you can log in over that interface, and keep a second way in that does not depend on it: the provider's web console, or a trusted network from a fixed address.",
+			"Tailscale: turn off key expiry for this server in the admin console, or the tunnel drops when the key expires and SSH goes with it.")
+	} else if has4, has6 := cidrFamilies(p.TrustedCIDRs); has4 != has6 {
 		if has4 {
 			notes = append(notes, "Only IPv4 management prefixes were given, so SSH over IPv6 is left unrestricted by this policy. Add an IPv6 prefix to restrict it too.")
 		} else {
@@ -635,6 +705,12 @@ func restoreSSH(id string, run runner) error {
 	return nil
 }
 
+// ifaceExists reports whether a network interface is present (Linux sysfs).
+var ifaceExists = func(name string) bool {
+	_, e := os.Stat(filepath.Join("/sys/class/net", name))
+	return e == nil
+}
+
 // kalkanTablePresent reports whether the Kalkan nftables table is loaded.
 func kalkanTablePresent(run runner) (bool, error) {
 	tables, e := run("nft", "list", "tables")
@@ -653,8 +729,13 @@ func firewallApply(p plan, run runner, d string) error {
 	if runtime.GOOS != "linux" || !supported(p.OS) {
 		return errors.New("automatic runtime firewall support is Linux-only; use reviewed PF preview on BSD")
 	}
-	if len(p.Profile.TrustedCIDRs) == 0 {
-		return errors.New("at least one trusted management CIDR required")
+	if len(p.Profile.TrustedCIDRs) == 0 && len(p.Profile.TrustedInterfaces) == 0 {
+		return errors.New("at least one trusted management CIDR or interface required")
+	}
+	for _, n := range p.Profile.TrustedInterfaces {
+		if !ifaceExists(n) {
+			return fmt.Errorf("interface %s does not exist on this host; bring the VPN up and confirm you can log in over it first", n)
+		}
 	}
 	out, e := run("sshd", "-T")
 	if e != nil {
@@ -797,6 +878,13 @@ func prompt(p profile) (profile, error) {
 	}
 	if s != "" {
 		p.TrustedCIDRs = strings.Split(s, ",")
+	}
+	s, e = ask(r, "Trusted VPN interfaces such as tailscale0 or wg0 (comma-separated, blank for none): ")
+	if e != nil {
+		return p, e
+	}
+	if s != "" {
+		p.TrustedInterfaces = strings.Split(s, ",")
 	}
 	return p, nil
 }
