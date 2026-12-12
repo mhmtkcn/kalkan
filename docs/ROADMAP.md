@@ -12,6 +12,7 @@ Ansible integration.
 - Native firewall persistence and tested backend adapters (UFW, firewalld, PF).
 - Package/security update assessment and service inventory.
 - Secure log settings and privileged account review.
+- Audit SSH key exchange for hybrid post-quantum algorithms (ML-KEM, sntrup761).
 
 ## Toward 1.0
 - Versioned policy profiles and reproducible release artifacts.
