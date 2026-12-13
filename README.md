@@ -12,6 +12,11 @@ administrators of Ubuntu, Debian, RHEL, Rocky Linux, AlmaLinux, FreeBSD
 and OpenBSD. Apache-2.0 licensed. Version 0.1.0-dev is an experimental
 source release, not a production-certified hardening product.
 
+> **Before production use.** Use Kalkan at your own risk. We recommend
+> testing each hardening plan on a staging host that mirrors production.
+> Confirm that you can still sign in and restore the previous configuration
+> from the console before applying the plan to a production server.
+
 ## Build
 
 Use the Go programming language toolchain, version 1.22 or later.
