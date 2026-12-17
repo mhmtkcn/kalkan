@@ -215,3 +215,5 @@ described in [SECURITY.md](SECURITY.md), never in a public issue.
 
 Copyright 2026 Mehmet Akcin and Kalkan contributors. Licensed under the
 [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).
+
+Privileged SSH and firewall mutations share an exclusive state-directory lock. A concurrent mutation fails without changing the host; audits and plan previews remain read-only.
