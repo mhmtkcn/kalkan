@@ -535,6 +535,39 @@ func ensureState() (string, error) {
 	}
 	return d, nil
 }
+
+// mutationLock serializes every privileged SSH or firewall change using the
+// same root-owned state directory. Never unlink the lock file.
+func mutationLock(dir string) (*os.File, error) { return openMutationLock(dir, 0) }
+func openMutationLock(dir string, uid uint32) (*os.File, error) {
+	fd, err := syscall.Open(filepath.Join(dir, "mutation.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), "mutation.lock")
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+		f.Close()
+		return nil, errors.New("unsafe mutation lock")
+	}
+	owner, ok := st.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uid {
+		f.Close()
+		return nil, errors.New("unsafe mutation lock owner")
+	}
+	if err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, errors.New("another Kalkan mutation is in progress")
+	}
+	return f, nil
+}
+func lockMutation() (*os.File, error) {
+	d, e := ensureState()
+	if e != nil {
+		return nil, e
+	}
+	return mutationLock(d)
+}
 func ownedByRoot(i os.FileInfo) bool {
 	st, ok := i.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == 0
@@ -944,6 +977,11 @@ func run(args []string) error {
 		if !*approve {
 			return errors.New("--approve required")
 		}
+		lock, e := lockMutation()
+		if e != nil {
+			return e
+		}
+		defer lock.Close()
 		if e := restoreSSH(*backup, command); e != nil {
 			return e
 		}
@@ -963,6 +1001,11 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
+		lock, e := mutationLock(d)
+		if e != nil {
+			return e
+		}
+		defer lock.Close()
 		msg, e := firewallRemove(command, d)
 		if e != nil {
 			return e
@@ -1026,6 +1069,11 @@ func run(args []string) error {
 	if !*approve {
 		return errors.New("--approve required after reviewing plan")
 	}
+	lock, e := lockMutation()
+	if e != nil {
+		return e
+	}
+	defer lock.Close()
 	if sub == "firewall-apply" {
 		d, e := ensureState()
 		if e != nil {
